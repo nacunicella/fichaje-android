@@ -54,6 +54,7 @@ object Supa {
     fun friendly(e: Throwable): String = when (e) {
         is NoSession -> "Sin conexión. Probá de nuevo en un rato."
         is RestException -> e.error
+        is IllegalStateException -> e.message ?: "No se pudo."
         else -> "Sin conexión. Probá de nuevo en un rato."
     }
 
