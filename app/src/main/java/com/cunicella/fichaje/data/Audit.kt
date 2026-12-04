@@ -8,7 +8,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 
 enum class AuditCat(val label: String) {
-    Fichaje("Fichajes"), Edicion("Ediciones"), Cobro("Cobros"), Equipo("Equipo"), Config("Configuración"),
+    Fichaje("Fichajes"), Edicion("Ediciones"), Cobro("Cobros"), Equipo("Equipo"), Config("Configuración"), Tareas("Tareas"),
 }
 
 /** Un movimiento ya traducido a texto, como lo muestra Historial > Movimientos. */
@@ -162,6 +162,33 @@ object Audit {
                 diff("Moneda", o.str("currency"), n.str("currency"))
                 if (ch.isEmpty()) return null
                 text = "Cambió la configuración"
+            }
+            "tasks" -> {
+                cat = AuditCat.Tareas
+                val title = "“${n.str("title") ?: o.str("title") ?: ""}”"
+                val os = o.str("status"); val ns = n.str("status")
+                text = when {
+                    r.action == "insert" -> "Creó la tarea $title" + (n.str("assignee_id")?.let { " para ${store.nameOf(it)}" } ?: " (libre)")
+                    r.action == "delete" -> "Borró la tarea $title"
+                    o.str("deleted_at") == null && n.str("deleted_at") != null -> "Mandó la tarea $title a la papelera"
+                    o.str("deleted_at") != null && n.str("deleted_at") == null -> "Restauró la tarea $title"
+                    os != ns && ns == TaskStatus.RUNNING -> "Empezó la tarea $title"
+                    os != ns && ns == TaskStatus.PAUSED -> "Pausó la tarea $title"
+                    os != ns && ns == TaskStatus.DONE -> "Terminó la tarea $title"
+                    os != ns && ns == TaskStatus.TODO -> "Reabrió la tarea $title"
+                    o.str("assignee_id") == null && n.str("assignee_id") != null && o.str("title") == n.str("title") -> "Tomó la tarea $title"
+                    o.str("assignee_id") != null && n.str("assignee_id") == null && o.str("title") == n.str("title") -> "Soltó la tarea $title"
+                    o.num("position") != n.num("position") && o.str("title") == n.str("title") && o.str("due_at") == n.str("due_at") -> return null
+                    else -> {
+                        diff("Título", o.str("title"), n.str("title"))
+                        diff("Para", o.str("assignee_id")?.let { store.nameOf(it) } ?: "Libre", n.str("assignee_id")?.let { store.nameOf(it) } ?: "Libre")
+                        diff("Vence", o.time("due_at")?.let { Dates.dateTime(it) }, n.time("due_at")?.let { Dates.dateTime(it) })
+                        diff("Prioridad", o.str("priority"), n.str("priority"))
+                        diff("Repite", o.str("repeat")?.let { Repeat.of(it).short }, n.str("repeat")?.let { Repeat.of(it).short })
+                        if (ch.isEmpty()) return null
+                        "Editó la tarea $title"
+                    }
+                }
             }
             else -> return null
         }

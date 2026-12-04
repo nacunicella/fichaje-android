@@ -25,6 +25,11 @@ data class Store(
     val members: List<Member>,
     val shifts: List<Shift>,
     val payments: List<Payment>,
+    /** Vacías si la base todavía no tiene las tablas de tareas. */
+    val tasks: List<Task> = emptyList(),
+    val taskSessions: List<TaskSession> = emptyList(),
+    /** false si la base todavía no tiene las tablas de tareas (falta correr el SQL). */
+    val tasksReady: Boolean = true,
 ) {
     val active: List<Member> get() = members.filter { it.active }
     val isAdmin: Boolean get() = me?.isAdmin == true && !Preview.asUser
@@ -33,6 +38,10 @@ data class Store(
     fun nameOf(id: String?): String = member(id)?.name ?: "alguien que ya no está"
     fun openOf(memberId: String): Shift? = shifts.firstOrNull { it.memberId == memberId && Calc.isOpen(it) }
     fun payment(id: String?): Payment? = payments.firstOrNull { it.id == id }
+    fun task(id: String?): Task? = tasks.firstOrNull { it.id == id }
+    /** Tareas trabajadas o hechas en una jornada. */
+    fun tasksOf(shiftId: String): List<Pair<Task, List<TaskSession>>> =
+        taskSessions.filter { it.shiftId == shiftId }.groupBy { it.taskId }.mapNotNull { (id, ss) -> task(id)?.let { it to ss } }
 
     companion object {
         suspend fun load(): Store = coroutineScope {
@@ -44,7 +53,12 @@ data class Store(
             val membersQ = async { Repo.allMembers() }
             val shiftsQ = async { Repo.allShifts() }
             val paymentsQ = async { Repo.payments() }
-            Store(meQ.await(), settingsQ.await(), membersQ.await(), shiftsQ.await(), paymentsQ.await()).also { Offline.cacheStore(it) }
+            val tasksQ = async { runCatching { TaskRepo.all() } }
+            val sessionsQ = async { runCatching { TaskRepo.sessions() }.getOrDefault(emptyList()) }
+            Store(
+                meQ.await(), settingsQ.await(), membersQ.await(), shiftsQ.await(), paymentsQ.await(),
+                tasksQ.await().getOrDefault(emptyList()), sessionsQ.await(), tasksQ.await().isSuccess,
+            ).also { Offline.cacheStore(it) }
         }
 
         /** Del servidor; si no hay señal, la última carga guardada en el teléfono (true = local). */

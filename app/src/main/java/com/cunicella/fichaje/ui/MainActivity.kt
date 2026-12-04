@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
@@ -96,6 +97,7 @@ private fun Root() {
 
 private enum class Tab(val label: String, val icon: ImageVector) {
     Hoy("Hoy", Icons.Filled.Home),
+    Tareas("Tareas", Icons.Filled.CheckCircle),
     Equipo("Equipo", Icons.Filled.Person),
     Historial("Historial", Icons.Filled.DateRange),
     Cobrar("Cobrar", Icons.Filled.ShoppingCart),
@@ -194,6 +196,7 @@ private fun Main(onUpdateFound: (Updates.Available) -> Unit) {
                 Box(Modifier.weight(1f)) {
                     when (tab) {
                         Tab.Hoy -> HoyScreen(hoy)
+                        Tab.Tareas -> TareasScreen(data)
                         Tab.Equipo -> EquipoScreen(data)
                         Tab.Historial -> HistorialScreen(data)
                         Tab.Cobrar -> CobrarScreen(data)

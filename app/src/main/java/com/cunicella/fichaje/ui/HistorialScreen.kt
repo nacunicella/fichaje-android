@@ -234,6 +234,7 @@ private fun AuditRow(a: AuditItem, store: Store) {
         AuditCat.Cobro -> sc.warn
         AuditCat.Equipo -> Color(0xFFC792EA)
         AuditCat.Config -> sc.muted
+        AuditCat.Tareas -> Color(0xFF5FC3D6)
     }
     val by = if (a.actorMember == store.me?.id) "vos" else store.nameOf(a.actorMember)
     Row(Modifier.fillMaxWidth().padding(vertical = 9.dp)) {
@@ -312,6 +313,7 @@ internal fun ShiftDetailSheet(s: Shift, store: Store, vm: DataViewModel, onDismi
                 color = sc.muted, fontSize = 12.5.sp, fontFamily = Mono,
             )
         }
+        ShiftTasks(s.id, s.memberId, Dates.dateOf(s.startAt), store)
         Text(
             (if (s.manual) "Cargada a mano" else "Fichada en la app") +
                 (if (open) " · se valúa a la tarifa de hoy" else "") +
