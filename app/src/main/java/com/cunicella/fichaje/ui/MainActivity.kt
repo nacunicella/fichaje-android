@@ -86,7 +86,17 @@ class MainActivity : ComponentActivity() {
 private fun Root() {
     val status by Supa.client.auth.sessionStatus.collectAsStateWithLifecycle()
     var update by remember { mutableStateOf<Updates.Available?>(null) }
-    LaunchedEffect(Unit) { update = Updates.check() }
+    // al abrir y cada vez que se vuelve a la app (como mucho cada 30 min)
+    val updScope = rememberCoroutineScope()
+    var lastCheck by remember { mutableStateOf(0L) }
+    LifecycleResumeEffect(Unit) {
+        val t = System.currentTimeMillis()
+        if (update == null && t - lastCheck > 30 * 60_000L) {
+            lastCheck = t
+            updScope.launch { Updates.check()?.let { update = it } }
+        }
+        onPauseOrDispose { }
+    }
     when (status) {
         is SessionStatus.Authenticated, is SessionStatus.RefreshFailure -> Main(onUpdateFound = { update = it })
         is SessionStatus.NotAuthenticated -> LoginScreen()

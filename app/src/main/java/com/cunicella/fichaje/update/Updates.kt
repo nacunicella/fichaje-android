@@ -42,13 +42,41 @@ object Updates {
 
     val currentName: String get() = BuildConfig.VERSION_NAME
 
-    suspend fun check(): Available? = runCatching {
-        val body = http.get(LATEST) { header("Accept", "application/vnd.github+json") }.bodyAsText()
-        val r = json.decodeFromString<Release>(body)
-        val code = r.tag.substringAfterLast('.').toIntOrNull()
-        val apk = r.assets.firstOrNull { it.name.endsWith(".apk") }
-        if (code != null && apk != null && code > BuildConfig.VERSION_CODE) Available(code, r.tag.removePrefix("v"), apk.url) else null
-    }.getOrNull()
+    /** Página del último release: redirige a .../releases/tag/v0.1.N y no cuenta para el límite de la API. */
+    private const val LATEST_PAGE = "https://github.com/nacunicella/fichaje-android/releases/latest"
+    private const val DOWNLOAD = "https://github.com/nacunicella/fichaje-android/releases/download"
+    private val noRedirect by lazy { HttpClient(Android) { followRedirects = false } }
+
+    private fun available(tag: String, url: String?): Available? {
+        val code = tag.substringAfterLast('.').toIntOrNull() ?: return null
+        if (code <= BuildConfig.VERSION_CODE) return null
+        return Available(code, tag.removePrefix("v"), url ?: "$DOWNLOAD/$tag/fichaje.apk")
+    }
+
+    /** Desde la API de GitHub (tiene límite de consultas por conexión). */
+    private suspend fun fromApi(): Available? {
+        val resp = http.get(LATEST) { header("Accept", "application/vnd.github+json") }
+        if (resp.status.value != 200) throw IllegalStateException("GitHub respondió ${resp.status.value}")
+        val r = json.decodeFromString<Release>(resp.bodyAsText())
+        val apk = r.assets.firstOrNull { it.name.endsWith(".apk") } ?: return null
+        return available(r.tag, apk.url)
+    }
+
+    /** Plan B: la página pública redirige al tag del último release. */
+    private suspend fun fromPage(): Available? {
+        val resp = noRedirect.get(LATEST_PAGE)
+        val loc = resp.headers["Location"] ?: throw IllegalStateException("sin redirección")
+        val tag = loc.substringAfterLast("/tag/", "").ifBlank { throw IllegalStateException("sin tag") }
+        return available(tag, null)
+    }
+
+    /** Resultado de buscar: null = estás al día; falla = no se pudo consultar. */
+    suspend fun latest(): Result<Available?> = withContext(Dispatchers.IO) {
+        val api = runCatching { fromApi() }
+        if (api.isSuccess) api else runCatching { fromPage() }
+    }
+
+    suspend fun check(): Available? = latest().getOrNull()
 
     /** Baja el APK a la caché de la app, informando el avance de 0 a 1. */
     suspend fun download(context: Context, a: Available, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {

@@ -132,9 +132,14 @@ fun AccountSheet(
                     checking = true
                     updateMsg = null
                     scope.launch {
-                        val a = Updates.check()
+                        val r = Updates.latest()
                         checking = false
-                        if (a != null) onUpdateFound(a) else updateMsg = "Tenés la última versión."
+                        val a = r.getOrNull()
+                        updateMsg = when {
+                            a != null -> { onUpdateFound(a); null }
+                            r.isFailure -> "No se pudo buscar. Revisá la conexión y probá de nuevo."
+                            else -> "Tenés la última versión."
+                        }
                     }
                 },
                 enabled = !checking, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(12.dp),
