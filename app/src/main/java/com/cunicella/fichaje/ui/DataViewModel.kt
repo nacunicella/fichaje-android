@@ -1,5 +1,10 @@
 package com.cunicella.fichaje.ui
 
+import com.cunicella.fichaje.widget.TaskNotification
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
+
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -43,6 +48,12 @@ class DataViewModel(app: Application) : AndroidViewModel(app) {
     init {
         refresh()
         viewModelScope.launch { Sync.changes.collect { if (it !== this@DataViewModel) refresh(quiet = true) } }
+        // la notificación de la tarea en curso sigue a cada carga
+        viewModelScope.launch {
+            ui.map { it.store }.filterNotNull().distinctUntilChanged().collect { s ->
+                if (s.tasksReady) TaskNotification.sync(getApplication(), s)
+            }
+        }
     }
 
     fun refresh(quiet: Boolean = false) = viewModelScope.launch {

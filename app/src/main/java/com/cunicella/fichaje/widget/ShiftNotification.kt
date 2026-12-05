@@ -39,6 +39,8 @@ internal object ShiftNotification {
         if (!s.open || s.message != null) {
             last = null
             nm.cancel(ID)
+            // sin jornada abierta no hay tarea en curso (la base la pausa al cerrar)
+            if (!s.open && s.message == null) TaskNotification.cancel(context)
             return
         }
         last = s
