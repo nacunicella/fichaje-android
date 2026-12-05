@@ -180,6 +180,11 @@ fun TareasScreen(vm: DataViewModel) = WithStore(vm) { ui, store ->
             EmptyCard("Tu email todavía no está en el equipo.")
         } else if (calendar) {
             TaskCalendar(shown.filter { it.dueAt != null }, store, now) { open = it }
+            val undated = shown.filter { it.dueAt == null }
+            if (undated.isNotEmpty()) {
+                GroupTitle("Por hacer · sin fecha", sc.muted)
+                undated.forEach { t -> TaskCard(t, store, now, onToggle = { toggle(t) }) { open = t.id } }
+            }
         } else if (filter == TaskFilter.Done) {
             if (shown.isEmpty()) EmptyCard("Todavía no hay tareas hechas.")
             shown.forEach { t -> TaskCard(t, store, now, onToggle = { toggle(t) }) { open = t.id } }
@@ -209,13 +214,13 @@ fun TareasScreen(vm: DataViewModel) = WithStore(vm) { ui, store ->
                 GroupTitle("Hoy", sc.muted, if (todayL.size > 1) "Mantené apretado y arrastrá para ordenar" else null)
                 ReorderList(todayL, store, now, vm, onToggle = toggle) { open = it }
             }
+            if (noDate.isNotEmpty()) {
+                GroupTitle("Por hacer · sin fecha", sc.muted, if (noDate.size > 1 && todayL.size <= 1) "Mantené apretado y arrastrá para ordenar" else null)
+                ReorderList(noDate, store, now, vm, onToggle = toggle) { open = it }
+            }
             if (later.isNotEmpty()) {
                 GroupTitle("Próximas", sc.muted)
                 later.forEach { t -> TaskCard(t, store, now, onToggle = { toggle(t) }) { open = t.id } }
-            }
-            if (noDate.isNotEmpty()) {
-                GroupTitle("Sin fecha", sc.muted, if (noDate.size > 1 && todayL.size <= 1) "Mantené apretado y arrastrá para ordenar" else null)
-                ReorderList(noDate, store, now, vm, onToggle = toggle) { open = it }
             }
         }
     }
@@ -766,9 +771,9 @@ private fun TaskEditorSheet(task: Task?, store: Store, vm: DataViewModel, defaul
             store.active.filter { it.id != me.id }.forEach { m -> Chip(m.shortName, d.assigneeId == m.id) { d = d.copy(assigneeId = m.id) } }
         }
 
-        FieldLabel("Vence")
+        FieldLabel("Fecha (opcional)")
         ChipRow {
-            Chip("Sin fecha", dueDay == null) { setDay(null) }
+            Chip("Sin fecha · por hacer", dueDay == null) { setDay(null) }
             Chip("Hoy", dueDay == today) { setDay(today) }
             Chip("Mañana", dueDay == today.plus(1, DateTimeUnit.DAY)) { setDay(today.plus(1, DateTimeUnit.DAY)) }
             val other = dueDay != null && dueDay != today && dueDay != today.plus(1, DateTimeUnit.DAY)
