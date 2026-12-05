@@ -30,6 +30,8 @@ data class Store(
     val taskSessions: List<TaskSession> = emptyList(),
     /** false si la base todavía no tiene las tablas de tareas (falta correr el SQL). */
     val tasksReady: Boolean = true,
+    /** Máquinas con mantenimiento; null si la base todavía no tiene la tabla. */
+    val equipment: List<Equipment>? = null,
 ) {
     val active: List<Member> get() = members.filter { it.active }
     val isAdmin: Boolean get() = me?.isAdmin == true && !Preview.asUser
@@ -53,11 +55,14 @@ data class Store(
             val membersQ = async { Repo.allMembers() }
             val shiftsQ = async { Repo.allShifts() }
             val paymentsQ = async { Repo.payments() }
+            // primero, las tareas de revisión que tocan hoy (así ya vienen en la lista)
+            EquipmentRepo.ensureTasks()
             val tasksQ = async { runCatching { TaskRepo.all() } }
+            val equipmentQ = async { runCatching { EquipmentRepo.all() }.getOrNull() }
             val sessionsQ = async { runCatching { TaskRepo.sessions() }.getOrDefault(emptyList()) }
             Store(
                 meQ.await(), settingsQ.await(), membersQ.await(), shiftsQ.await(), paymentsQ.await(),
-                tasksQ.await().getOrDefault(emptyList()), sessionsQ.await(), tasksQ.await().isSuccess,
+                tasksQ.await().getOrDefault(emptyList()), sessionsQ.await(), tasksQ.await().isSuccess, equipmentQ.await(),
             ).also { Offline.cacheStore(it) }
         }
 

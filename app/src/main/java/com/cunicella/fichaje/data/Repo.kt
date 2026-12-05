@@ -212,13 +212,26 @@ object Repo {
         db.from(table).update({ set<String?>("deleted_at", null) }) { filter { eq("id", id) } }
     }
 
-    data class Trash(val shifts: List<Shift>, val payments: List<Payment>, val members: List<Member>)
+    data class Trash(
+        val shifts: List<Shift>, val payments: List<Payment>, val members: List<Member>,
+        val tasks: List<Task> = emptyList(), val equipment: List<Equipment> = emptyList(),
+    )
 
     suspend fun trash(): Trash = coroutineScope {
         val s = async { db.from("shifts").select(withPauses) { filter { filterNot("deleted_at", FilterOperator.IS, "null") }; order("deleted_at", Order.DESCENDING) }.decodeList<Shift>() }
         val p = async { db.from("payments").select { filter { filterNot("deleted_at", FilterOperator.IS, "null") }; order("deleted_at", Order.DESCENDING) }.decodeList<Payment>() }
         val m = async { db.from("members").select { filter { filterNot("deleted_at", FilterOperator.IS, "null") }; order("deleted_at", Order.DESCENDING) }.decodeList<Member>() }
-        Trash(s.await(), p.await(), m.await())
+        val t = async {
+            runCatching {
+                db.from("tasks").select { filter { filterNot("deleted_at", FilterOperator.IS, "null") }; order("deleted_at", Order.DESCENDING) }.decodeList<Task>()
+            }.getOrDefault(emptyList())
+        }
+        val e = async {
+            runCatching {
+                db.from("equipment").select { filter { filterNot("deleted_at", FilterOperator.IS, "null") }; order("deleted_at", Order.DESCENDING) }.decodeList<Equipment>()
+            }.getOrDefault(emptyList())
+        }
+        Trash(s.await(), p.await(), m.await(), t.await(), e.await())
     }
 
     /** Borra de verdad lo que lleva más de 30 días en la papelera. Falla en silencio si la base todavía no tiene la función. */

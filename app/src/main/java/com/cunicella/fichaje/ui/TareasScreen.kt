@@ -138,6 +138,7 @@ fun TareasScreen(vm: DataViewModel) = WithStore(vm) { ui, store ->
     var calendar by rememberSaveable { mutableStateOf(false) }
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) } // "" = nueva
+    var equipos by rememberSaveable { mutableStateOf(false) }
 
     val pending = store.tasks.filter { !it.isDone }
     val shown = when (filter) {
@@ -224,7 +225,10 @@ fun TareasScreen(vm: DataViewModel) = WithStore(vm) { ui, store ->
                 later.forEach { t -> TaskCard(t, store, now, onToggle = { toggle(t) }) { open = t.id } }
             }
         }
+        if (store.tasksReady && me != null) EquipmentCard(store) { equipos = true }
     }
+
+    if (equipos) EquiposSheet(store, vm) { equipos = false }
 
     open?.let { id ->
         store.task(id)?.let { t -> TaskSheet(t, store, vm, onEdit = { open = null; editing = id }, onDismiss = { open = null }) }
@@ -321,8 +325,10 @@ private fun TaskCard(t: Task, store: Store, now: Instant, dragging: Boolean = fa
     val sc = LocalStateColors.current
     val cs = MaterialTheme.colorScheme
     val canToggle = !LocalReadOnly.current && (t.isFree || t.isFor(store.me?.id) || store.isAdmin)
+    val stuck = stuckDays(t, store, now)
     val border = when {
         t.running -> sc.on
+        stuck != null -> sc.warn
         dragging -> cs.primary
         else -> cs.outline
     }
@@ -343,6 +349,7 @@ private fun TaskCard(t: Task, store: Store, now: Instant, dragging: Boolean = fa
                 Row(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     when {
                         t.running -> Tag("En curso · ${Calc.clock(t.workedMs(now))}", sc.on, sc.onBg)
+                        stuck != null -> Tag("Trabada · hace $stuck días", sc.warn, sc.warnBg)
                         t.status == TaskStatus.PAUSED -> Tag("Pausada · ${Calc.dur(t.workedMs(now))}", sc.warn, sc.warnBg)
                         t.isDone -> Text("Hecha ${t.doneAt?.let { Dates.dateTime(it) } ?: ""}", color = sc.muted, fontSize = 12.sp)
                     }
@@ -491,6 +498,13 @@ private fun TaskSheet(t: Task, store: Store, vm: DataViewModel, onEdit: () -> Un
             }
         }
         t.notes?.let { Text(it, color = sc.muted, fontSize = 14.sp) }
+        stuckDays(t, store, now)?.let { n ->
+            Text(
+                "Lleva $n días pausada sin que nadie la toque. Retomala, soltala o editala para cambiarle la fecha.",
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(sc.warnBg).padding(horizontal = 12.dp, vertical = 10.dp),
+                color = sc.warn, fontSize = 13.sp,
+            )
+        }
 
         Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = cs.surfaceVariant.copy(alpha = 0.5f))) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
@@ -593,7 +607,7 @@ private fun TaskSheet(t: Task, store: Store, vm: DataViewModel, onEdit: () -> Un
 
     if (confirmTrash) {
         Confirm(
-            "Mandar a la papelera", "La tarea “${t.title}” va a la papelera y se borra en 30 días.", "Sí, mandar",
+            "Mandar a la papelera", "La tarea “${t.title}” va a la papelera (en Historial) y se borra en 30 días. Desde ahí se puede restaurar.", "Sí, mandar",
             onConfirm = { confirmTrash = false; vm.run("Tarea en la papelera") { TaskRepo.trash(t.id) }; onDismiss() },
             onDismiss = { confirmTrash = false },
         )
@@ -871,6 +885,17 @@ private fun TaskEditorSheet(task: Task?, store: Store, vm: DataViewModel, defaul
     }
 }
 
+/**
+ * Días que lleva pausada sin que nadie la toque, si son 3 o más ("trabada").
+ * Cuenta desde la última vez que se trabajó en ella.
+ */
+internal fun stuckDays(t: Task, store: Store, now: Instant): Int? {
+    if (t.status != TaskStatus.PAUSED) return null
+    val last = store.taskSessions.filter { it.taskId == t.id }.map { it.endAt ?: it.startAt }.maxOrNull() ?: t.createdAt ?: return null
+    val days = (now - last).inWholeDays.toInt()
+    return days.takeIf { it >= 3 }
+}
+
 /** "Vos, Lihuel y Martín". */
 private fun peopleLabel(ids: List<String>, store: Store): String {
     val names = ids.map { if (it == store.me?.id) "vos" else store.member(it)?.shortName ?: "alguien" }
@@ -904,7 +929,7 @@ private fun StepWho(assigneeId: String?, store: Store, meId: String, onPick: (St
 /** Chips que bajan de línea si no entran. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ChipRow(content: @Composable () -> Unit) {
+internal fun ChipRow(content: @Composable () -> Unit) {
     androidx.compose.foundation.layout.FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),

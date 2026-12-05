@@ -61,6 +61,8 @@ data class Task(
     @SerialName("co_assignees") val coAssignees: List<String> = emptyList(),
     /** Quién la tiene en curso ahora. */
     @SerialName("running_by") val runningBy: String? = null,
+    /** Si es la revisión de una máquina. */
+    @SerialName("equipment_id") val equipmentId: String? = null,
     val status: String = TaskStatus.TODO,
     val priority: String = "media",
     @SerialName("due_at") val dueAt: Instant? = null,
