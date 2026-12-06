@@ -73,6 +73,7 @@ import com.cunicella.fichaje.data.Calc
 import com.cunicella.fichaje.data.Dates
 import com.cunicella.fichaje.data.Priority
 import com.cunicella.fichaje.data.Repeat
+import com.cunicella.fichaje.data.StepDraft
 import com.cunicella.fichaje.data.Store
 import com.cunicella.fichaje.data.Task
 import com.cunicella.fichaje.data.TaskDraft
@@ -137,10 +138,11 @@ fun TareasScreen(vm: DataViewModel) = WithStore(vm) { ui, store ->
     var calendar by rememberSaveable { mutableStateOf(false) }
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) } // "" = nueva
+    var equipos by rememberSaveable { mutableStateOf(false) }
 
     val pending = store.tasks.filter { !it.isDone }
     val shown = when (filter) {
-        TaskFilter.Mine -> pending.filter { it.assigneeId == me?.id }
+        TaskFilter.Mine -> pending.filter { it.isFor(me?.id) }
         TaskFilter.Free -> pending.filter { it.isFree }
         TaskFilter.All -> pending
         TaskFilter.Done -> store.tasks.filter { it.isDone }.sortedByDescending { it.doneAt }.take(100)
@@ -160,7 +162,7 @@ fun TareasScreen(vm: DataViewModel) = WithStore(vm) { ui, store ->
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TaskFilter.entries.forEach { f ->
                     val n = when (f) {
-                        TaskFilter.Mine -> pending.count { it.assigneeId == me?.id }
+                        TaskFilter.Mine -> pending.count { it.isFor(me?.id) }
                         TaskFilter.Free -> pending.count { it.isFree }
                         else -> null
                     }
@@ -223,7 +225,10 @@ fun TareasScreen(vm: DataViewModel) = WithStore(vm) { ui, store ->
                 later.forEach { t -> TaskCard(t, store, now, onToggle = { toggle(t) }) { open = t.id } }
             }
         }
+        if (store.tasksReady && me != null) EquipmentCard(store) { equipos = true }
     }
+
+    if (equipos) EquiposSheet(store, vm) { equipos = false }
 
     open?.let { id ->
         store.task(id)?.let { t -> TaskSheet(t, store, vm, onEdit = { open = null; editing = id }, onDismiss = { open = null }) }
@@ -319,9 +324,11 @@ private fun TaskCheck(t: Task, enabled: Boolean, onToggle: () -> Unit) {
 private fun TaskCard(t: Task, store: Store, now: Instant, dragging: Boolean = false, onToggle: () -> Unit, onOpen: () -> Unit) {
     val sc = LocalStateColors.current
     val cs = MaterialTheme.colorScheme
-    val canToggle = !LocalReadOnly.current && (t.isFree || t.assigneeId == store.me?.id || store.isAdmin)
+    val canToggle = !LocalReadOnly.current && (t.isFree || t.isFor(store.me?.id) || store.isAdmin)
+    val stuck = stuckDays(t, store, now)
     val border = when {
         t.running -> sc.on
+        stuck != null -> sc.warn
         dragging -> cs.primary
         else -> cs.outline
     }
@@ -342,6 +349,7 @@ private fun TaskCard(t: Task, store: Store, now: Instant, dragging: Boolean = fa
                 Row(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     when {
                         t.running -> Tag("En curso · ${Calc.clock(t.workedMs(now))}", sc.on, sc.onBg)
+                        stuck != null -> Tag("Trabada · hace $stuck días", sc.warn, sc.warnBg)
                         t.status == TaskStatus.PAUSED -> Tag("Pausada · ${Calc.dur(t.workedMs(now))}", sc.warn, sc.warnBg)
                         t.isDone -> Text("Hecha ${t.doneAt?.let { Dates.dateTime(it) } ?: ""}", color = sc.muted, fontSize = 12.sp)
                     }
@@ -356,8 +364,10 @@ private fun TaskCard(t: Task, store: Store, now: Instant, dragging: Boolean = fa
                 }
             }
             Spacer(Modifier.width(8.dp))
-            val who = store.member(t.assigneeId)
-            if (who != null) MemberAvatar(who, on = true, size = 26)
+            val people = t.people.mapNotNull { store.member(it) }
+            if (people.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
+                people.take(3).forEach { Box(Modifier.border(1.5.dp, cs.surface, CircleShape)) { MemberAvatar(it, on = true, size = 26) } }
+            }
             else Box(Modifier.size(26.dp).clip(CircleShape).background(cs.surfaceVariant), contentAlignment = Alignment.Center) {
                 Text("+", color = sc.muted, fontWeight = FontWeight.Bold)
             }
@@ -461,7 +471,7 @@ private fun TaskSheet(t: Task, store: Store, vm: DataViewModel, onEdit: () -> Un
     var mode by remember { mutableStateOf(TaskMode.Detail) }
     var confirmTrash by remember { mutableStateOf(false) }
     val readOnly = LocalReadOnly.current
-    val mine = t.assigneeId == me.id
+    val mine = t.isFor(me.id)
     val canWork = mine || t.isFree
     val canEdit = store.isAdmin || t.createdBy == me.id || mine || t.isFree
     val inShift = store.openOf(me.id) != null
@@ -488,10 +498,17 @@ private fun TaskSheet(t: Task, store: Store, vm: DataViewModel, onEdit: () -> Un
             }
         }
         t.notes?.let { Text(it, color = sc.muted, fontSize = 14.sp) }
+        stuckDays(t, store, now)?.let { n ->
+            Text(
+                "Lleva $n días pausada sin que nadie la toque. Retomala, soltala o editala para cambiarle la fecha.",
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(sc.warnBg).padding(horizontal = 12.dp, vertical = 10.dp),
+                color = sc.warn, fontSize = 13.sp,
+            )
+        }
 
         Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = cs.surfaceVariant.copy(alpha = 0.5f))) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
-                InfoRow("Para", t.assigneeId?.let { if (it == me.id) "Vos" else store.nameOf(it) } ?: "Libre · la toma quien la empiece", if (t.isFree) cs.primary else null)
+                InfoRow("Para", if (t.isFree) "Libre · la toma quien la empiece" else peopleLabel(t.people, store), if (t.isFree) cs.primary else null)
                 HorizontalDivider(color = cs.outline)
                 InfoRow("Vence", if (t.dueAt == null) "Sin fecha" else dueLabel(t), if (t.overdue(now)) cs.error else null)
                 if (t.remindMinutes != null) { HorizontalDivider(color = cs.outline); InfoRow("Aviso", remindLabel(t.remindMinutes)) }
@@ -508,7 +525,7 @@ private fun TaskSheet(t: Task, store: Store, vm: DataViewModel, onEdit: () -> Un
             t.sortedSteps.forEach { s ->
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = canEdit && !readOnly && !t.isDone) { vm.run { TaskRepo.toggleStep(s.id, !s.done) } }
+                        .clickable(enabled = (canEdit || s.assigneeId == me.id) && !readOnly && !t.isDone) { vm.run { TaskRepo.toggleStep(s.id, !s.done) } }
                         .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -519,7 +536,11 @@ private fun TaskSheet(t: Task, store: Store, vm: DataViewModel, onEdit: () -> Un
                         contentAlignment = Alignment.Center,
                     ) { if (s.done) Icon(Icons.Filled.Check, contentDescription = null, tint = cs.background, modifier = Modifier.size(15.dp)) }
                     Spacer(Modifier.width(12.dp))
-                    Text(s.text, fontSize = 15.sp, color = if (s.done) sc.muted else cs.onSurface, textDecoration = if (s.done) TextDecoration.LineThrough else null)
+                    Text(s.text, Modifier.weight(1f), fontSize = 15.sp, color = if (s.done) sc.muted else cs.onSurface, textDecoration = if (s.done) TextDecoration.LineThrough else null)
+                    s.assigneeId?.let { a ->
+                        Spacer(Modifier.width(8.dp))
+                        Tag(if (a == me.id) "Vos" else store.member(a)?.shortName ?: "—", if (a == me.id) cs.primary else sc.muted, cs.surfaceVariant)
+                    }
                 }
             }
         }
@@ -532,7 +553,7 @@ private fun TaskSheet(t: Task, store: Store, vm: DataViewModel, onEdit: () -> Un
                     modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(12.dp),
                 ) { Text("Reabrir", maxLines = 1) }
             }
-            t.running && mine -> {
+            t.running && t.runner == me.id -> {
                 Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = sc.onBg)) {
                     Column(Modifier.fillMaxWidth().padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(Calc.clock(t.workedMs(now)), fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 40.sp, color = sc.on)
@@ -550,7 +571,7 @@ private fun TaskSheet(t: Task, store: Store, vm: DataViewModel, onEdit: () -> Un
                     SlideToConfirm("Terminar ››", Modifier.weight(1.4f), enabled = !readOnly) { mode = TaskMode.Finish }
                 }
             }
-            t.running -> Text("En curso por ${store.nameOf(t.assigneeId)}.", color = sc.muted, fontSize = 13.sp)
+            t.running -> Text("En curso por ${store.nameOf(t.runner)}.", color = sc.muted, fontSize = 13.sp)
             canWork -> {
                 if (!inShift) {
                     Row(
@@ -569,13 +590,16 @@ private fun TaskSheet(t: Task, store: Store, vm: DataViewModel, onEdit: () -> Un
                         onClick = { mode = TaskMode.Finish }, enabled = !readOnly,
                         modifier = Modifier.weight(1f).height(46.dp), shape = RoundedCornerShape(12.dp),
                     ) { Text("Marcar hecha", maxLines = 1) }
-                    if (mine) OutlinedButton(
-                        onClick = { vm.run("La soltaste: quedó libre") { TaskRepo.release(t) }; onDismiss() }, enabled = !readOnly,
+                    if (me.id in t.people) OutlinedButton(
+                        onClick = {
+                            vm.run(if (t.people.size > 1) "Te bajaste: sigue de los demás" else "La soltaste: quedó libre") { TaskRepo.release(t, me) }
+                            onDismiss()
+                        }, enabled = !readOnly,
                         modifier = Modifier.weight(1f).height(46.dp), shape = RoundedCornerShape(12.dp),
                     ) { Text("Soltar", maxLines = 1) }
                 }
             }
-            else -> Text("Esta tarea es de ${store.nameOf(t.assigneeId)}.", color = sc.muted, fontSize = 13.sp)
+            else -> Text("Esta tarea es de ${peopleLabel(t.people, store)}.", color = sc.muted, fontSize = 13.sp)
         }
 
         Comments(t, store, vm)
@@ -583,7 +607,7 @@ private fun TaskSheet(t: Task, store: Store, vm: DataViewModel, onEdit: () -> Un
 
     if (confirmTrash) {
         Confirm(
-            "Mandar a la papelera", "La tarea “${t.title}” va a la papelera y se borra en 30 días.", "Sí, mandar",
+            "Mandar a la papelera", "La tarea “${t.title}” va a la papelera (en Historial) y se borra en 30 días. Desde ahí se puede restaurar.", "Sí, mandar",
             onConfirm = { confirmTrash = false; vm.run("Tarea en la papelera") { TaskRepo.trash(t.id) }; onDismiss() },
             onDismiss = { confirmTrash = false },
         )
@@ -746,7 +770,7 @@ private fun Fact2(label: String, value: String, fg: Color, bg: Color, modifier: 
 private fun TaskEditorSheet(task: Task?, store: Store, vm: DataViewModel, defaultMine: Boolean, onDismiss: () -> Unit) {
     val sc = LocalStateColors.current
     val me = store.me ?: return
-    var d by remember { mutableStateOf(task?.let { TaskDraft.of(it) } ?: TaskDraft(assigneeId = if (defaultMine) me.id else null)) }
+    var d by remember { mutableStateOf(task?.let { TaskDraft.of(it) } ?: TaskDraft(people = if (defaultMine) listOf(me.id) else emptyList())) }
     var pickDate by remember { mutableStateOf(false) }
     var pickTime by remember { mutableStateOf(false) }
     var newStep by remember { mutableStateOf("") }
@@ -766,10 +790,23 @@ private fun TaskEditorSheet(task: Task?, store: Store, vm: DataViewModel, defaul
 
         FieldLabel("Para quién")
         ChipRow {
-            Chip("Libre", d.assigneeId == null) { d = d.copy(assigneeId = null) }
-            Chip("Yo", d.assigneeId == me.id) { d = d.copy(assigneeId = me.id) }
-            store.active.filter { it.id != me.id }.forEach { m -> Chip(m.shortName, d.assigneeId == m.id) { d = d.copy(assigneeId = m.id) } }
+            // sin el SQL de "varias personas" en la base, se elige una sola
+            fun toggle(id: String) {
+                d = d.copy(people = if (id in d.people) d.people - id else if (TaskRepo.peopleReady) d.people + id else listOf(id))
+            }
+            Chip("Libre", d.people.isEmpty()) { d = d.copy(people = emptyList()) }
+            Chip("Yo", me.id in d.people) { toggle(me.id) }
+            store.active.filter { it.id != me.id }.forEach { m -> Chip(m.shortName, m.id in d.people) { toggle(m.id) } }
         }
+        Text(
+            when {
+                d.people.isEmpty() -> "Libre: la toma quien la empiece."
+                d.people.size == 1 && TaskRepo.peopleReady -> "Tocá más nombres para dársela a varios."
+                d.people.size == 1 -> ""
+                else -> "Es de ${d.people.size} personas: cualquiera de ellas la puede empezar."
+            },
+            color = sc.muted, fontSize = 12.5.sp,
+        )
 
         FieldLabel("Fecha (opcional)")
         ChipRow {
@@ -800,7 +837,8 @@ private fun TaskEditorSheet(task: Task?, store: Store, vm: DataViewModel, defaul
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(18.dp).border(2.dp, sc.muted.copy(alpha = 0.7f), RoundedCornerShape(5.dp)))
                 Spacer(Modifier.width(10.dp))
-                Text(s, Modifier.weight(1f), fontSize = 14.5.sp)
+                Text(s.text, Modifier.weight(1f), fontSize = 14.5.sp)
+                if (TaskRepo.peopleReady) StepWho(s.assigneeId, store, me.id) { who -> d = d.copy(steps = d.steps.mapIndexed { j, x -> if (j == i) x.copy(assigneeId = who) else x }) }
                 IconButton(onClick = { d = d.copy(steps = d.steps.filterIndexed { j, _ -> j != i }) }, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Filled.Close, contentDescription = "Quitar paso", tint = sc.muted, modifier = Modifier.size(18.dp))
                 }
@@ -808,13 +846,13 @@ private fun TaskEditorSheet(task: Task?, store: Store, vm: DataViewModel, defaul
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(newStep, { newStep = it.take(120) }, Modifier.weight(1f), placeholder = { Text("Agregar paso") }, singleLine = true)
-            IconButton(onClick = { d = d.copy(steps = d.steps + newStep.trim()); newStep = "" }, enabled = newStep.isNotBlank()) {
+            IconButton(onClick = { d = d.copy(steps = d.steps + StepDraft(newStep.trim())); newStep = "" }, enabled = newStep.isNotBlank()) {
                 Icon(Icons.Filled.Check, contentDescription = "Agregar paso", tint = MaterialTheme.colorScheme.primary)
             }
         }
 
         BigButton(if (task == null) "Crear tarea" else "Guardar", enabled = d.title.isNotBlank()) {
-            val draft = if (newStep.isNotBlank()) d.copy(steps = d.steps + newStep.trim()) else d
+            val draft = if (newStep.isNotBlank()) d.copy(steps = d.steps + StepDraft(newStep.trim())) else d
             if (task == null) {
                 val pos = (store.tasks.maxOfOrNull { it.position } ?: 0.0) + 1
                 vm.run("Tarea creada") { TaskRepo.create(draft, me, pos) }
@@ -847,10 +885,51 @@ private fun TaskEditorSheet(task: Task?, store: Store, vm: DataViewModel, defaul
     }
 }
 
+/**
+ * Días que lleva pausada sin que nadie la toque, si son 3 o más ("trabada").
+ * Cuenta desde la última vez que se trabajó en ella.
+ */
+internal fun stuckDays(t: Task, store: Store, now: Instant): Int? {
+    if (t.status != TaskStatus.PAUSED) return null
+    val last = store.taskSessions.filter { it.taskId == t.id }.map { it.endAt ?: it.startAt }.maxOrNull() ?: t.createdAt ?: return null
+    val days = (now - last).inWholeDays.toInt()
+    return days.takeIf { it >= 3 }
+}
+
+/** "Vos, Lihuel y Martín". */
+private fun peopleLabel(ids: List<String>, store: Store): String {
+    val names = ids.map { if (it == store.me?.id) "vos" else store.member(it)?.shortName ?: "alguien" }
+        .mapIndexed { i, n -> if (i == 0) n.replaceFirstChar { it.uppercase() } else n }
+    return if (names.size <= 1) names.firstOrNull() ?: "" else names.dropLast(1).joinToString(", ") + " y " + names.last()
+}
+
+/** Quién hace este paso: toca y elegís (o "Cualquiera"). */
+@Composable
+private fun StepWho(assigneeId: String?, store: Store, meId: String, onPick: (String?) -> Unit) {
+    val sc = LocalStateColors.current
+    val cs = MaterialTheme.colorScheme
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Text(
+            when (assigneeId) { null -> "Cualquiera"; meId -> "Yo"; else -> store.member(assigneeId)?.shortName ?: "—" },
+            Modifier.clip(RoundedCornerShape(8.dp)).background(cs.surfaceVariant).clickable { open = true }
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            color = if (assigneeId == null) sc.muted else cs.primary, fontSize = 12.5.sp, maxLines = 1,
+        )
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            androidx.compose.material3.DropdownMenuItem(text = { Text("Cualquiera") }, onClick = { onPick(null); open = false })
+            androidx.compose.material3.DropdownMenuItem(text = { Text("Yo") }, onClick = { onPick(meId); open = false })
+            store.active.filter { it.id != meId }.forEach { m ->
+                androidx.compose.material3.DropdownMenuItem(text = { Text(m.shortName) }, onClick = { onPick(m.id); open = false })
+            }
+        }
+    }
+}
+
 /** Chips que bajan de línea si no entran. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ChipRow(content: @Composable () -> Unit) {
+internal fun ChipRow(content: @Composable () -> Unit) {
     androidx.compose.foundation.layout.FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -866,7 +945,7 @@ internal fun ShiftTasks(shiftId: String, memberId: String, day: LocalDate, store
     val cs = MaterialTheme.colorScheme
     val worked = store.tasksOf(shiftId)
     val missed = store.tasks.filter { t ->
-        t.assigneeId == memberId && t.dueAt != null && Dates.dateOf(t.dueAt) == day && worked.none { it.first.id == t.id } &&
+        t.isFor(memberId) && t.dueAt != null && Dates.dateOf(t.dueAt) == day && worked.none { it.first.id == t.id } &&
             (!t.isDone || (t.doneAt != null && Dates.dateOf(t.doneAt) > day))
     }
     if (worked.isEmpty() && missed.isEmpty()) return

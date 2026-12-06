@@ -24,6 +24,7 @@ import com.cunicella.fichaje.data.Dates
 import com.cunicella.fichaje.data.Repo
 import com.cunicella.fichaje.data.Store
 import com.cunicella.fichaje.data.Supa
+import com.cunicella.fichaje.data.TaskStatus
 import kotlinx.datetime.Instant
 import kotlin.time.Duration.Companion.days
 
@@ -50,7 +51,7 @@ internal fun TrashSheet(store: Store, vm: DataViewModel, onDismiss: () -> Unit) 
         when {
             error != null -> Text(error!!, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
             t == null -> Text("Cargando…", color = sc.muted, fontSize = 13.sp)
-            t.shifts.isEmpty() && t.payments.isEmpty() && t.members.isEmpty() -> EmptyCard("La papelera está vacía.")
+            t.shifts.isEmpty() && t.payments.isEmpty() && t.members.isEmpty() && t.tasks.isEmpty() && t.equipment.isEmpty() -> EmptyCard("La papelera está vacía.")
             else -> {
                 if (t.shifts.isNotEmpty()) {
                     SectionTitle("Jornadas", t.shifts.size.toString())
@@ -74,6 +75,23 @@ internal fun TrashSheet(store: Store, vm: DataViewModel, onDismiss: () -> Unit) 
                         ) { restore("payments", p.id, "Cobro restaurado") }
                     }
                 }
+                if (t.tasks.isNotEmpty()) {
+                    SectionTitle("Tareas", t.tasks.size.toString())
+                    ListCard(t.tasks.size) { i ->
+                        val k = t.tasks[i]
+                        val who = if (k.isFree) "Libre" else k.people.joinToString(", ") { store.member(it)?.shortName ?: "—" }
+                        TrashRow(k.title, "$who · ${TaskStatus.label(k.status)} · ${expires(k.deletedAt)}", mono = false) {
+                            restore("tasks", k.id, "Tarea restaurada")
+                        }
+                    }
+                }
+                if (t.equipment.isNotEmpty()) {
+                    SectionTitle("Máquinas", t.equipment.size.toString())
+                    ListCard(t.equipment.size) { i ->
+                        val q = t.equipment[i]
+                        TrashRow(q.name, "Mantenimiento · ${expires(q.deletedAt)}", mono = false) { restore("equipment", q.id, "Máquina restaurada") }
+                    }
+                }
                 if (t.members.isNotEmpty()) {
                     SectionTitle("Integrantes", t.members.size.toString())
                     ListCard(t.members.size) { i ->
@@ -87,10 +105,10 @@ internal fun TrashSheet(store: Store, vm: DataViewModel, onDismiss: () -> Unit) 
 }
 
 @Composable
-private fun TrashRow(title: String, sub: String, onRestore: () -> Unit) {
+private fun TrashRow(title: String, sub: String, mono: Boolean = true, onRestore: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, fontFamily = Mono)
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, fontFamily = if (mono) Mono else null)
             Text(sub, color = LocalStateColors.current.muted, fontSize = 12.sp)
         }
         TextButton(onClick = onRestore) { Text("Restaurar", fontWeight = FontWeight.SemiBold) }

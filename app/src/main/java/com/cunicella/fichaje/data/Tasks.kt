@@ -25,6 +25,8 @@ data class TaskStep(
     val text: String,
     val done: Boolean = false,
     val position: Int = 0,
+    /** Responsable del paso; null = cualquiera de la tarea. */
+    @SerialName("assignee_id") val assigneeId: String? = null,
 )
 
 @Serializable
@@ -55,6 +57,12 @@ data class Task(
     val notes: String? = null,
     @SerialName("created_by") val createdBy: String? = null,
     @SerialName("assignee_id") val assigneeId: String? = null,
+    /** Otras personas a las que también está asignada. */
+    @SerialName("co_assignees") val coAssignees: List<String> = emptyList(),
+    /** Quién la tiene en curso ahora. */
+    @SerialName("running_by") val runningBy: String? = null,
+    /** Si es la revisión de una máquina. */
+    @SerialName("equipment_id") val equipmentId: String? = null,
     val status: String = TaskStatus.TODO,
     val priority: String = "media",
     @SerialName("due_at") val dueAt: Instant? = null,
@@ -75,7 +83,13 @@ data class Task(
 ) {
     val isDone get() = status == TaskStatus.DONE
     val running get() = status == TaskStatus.RUNNING
-    val isFree get() = assigneeId == null
+    val isFree get() = assigneeId == null && coAssignees.isEmpty()
+    /** Todas las personas a las que está asignada (vacía = libre). */
+    val people: List<String> get() = (listOfNotNull(assigneeId) + coAssignees).distinct()
+    /** Quién la está haciendo ahora. */
+    val runner: String? get() = if (running) runningBy ?: assigneeId else null
+    /** Es de esta persona: asignada, entre varias, o con un paso a su nombre. */
+    fun isFor(memberId: String?) = memberId != null && (memberId in people || steps.any { it.assigneeId == memberId })
     val sortedSteps get() = steps.sortedBy { it.position }
     val stepsDone get() = steps.count { it.done }
 
@@ -112,6 +126,7 @@ data class NewTask(
     val notes: String? = null,
     @SerialName("created_by") val createdBy: String?,
     @SerialName("assignee_id") val assigneeId: String?,
+    @SerialName("co_assignees") val coAssignees: List<String> = emptyList(),
     val priority: String = "media",
     @SerialName("due_at") val dueAt: Instant? = null,
     @SerialName("all_day") val allDay: Boolean = false,
@@ -121,7 +136,13 @@ data class NewTask(
 )
 
 @Serializable
-private data class NewStep(@SerialName("task_id") val taskId: String, val text: String, val done: Boolean = false, val position: Int)
+private data class NewStep(
+    @SerialName("task_id") val taskId: String,
+    val text: String,
+    val done: Boolean = false,
+    val position: Int,
+    @SerialName("assignee_id") val assigneeId: String? = null,
+)
 
 @Serializable
 private data class NewSession(
@@ -142,21 +163,28 @@ private data class NewComment(
 )
 
 /** Lo que se edita en la hoja de nueva tarea / editar. */
+/** Un paso en la hoja de edición: texto y, opcional, quién lo hace. */
+data class StepDraft(val text: String, val assigneeId: String? = null)
+
 data class TaskDraft(
     val title: String = "",
     val notes: String = "",
-    val assigneeId: String? = null,
+    /** Para quién: vacía = libre; la primera queda como asignada principal. */
+    val people: List<String> = emptyList(),
     val priority: Priority = Priority.Media,
     val dueAt: Instant? = null,
     val allDay: Boolean = false,
     val remindMinutes: Int? = null,
     val repeat: Repeat = Repeat.None,
-    val steps: List<String> = emptyList(),
+    val steps: List<StepDraft> = emptyList(),
 ) {
+    val assigneeId get() = people.firstOrNull()
+    val coAssignees get() = people.drop(1)
+
     companion object {
         fun of(t: Task) = TaskDraft(
-            t.title, t.notes ?: "", t.assigneeId, Priority.of(t.priority), t.dueAt, t.allDay, t.remindMinutes, Repeat.of(t.repeat),
-            t.sortedSteps.map { it.text },
+            t.title, t.notes ?: "", t.people, Priority.of(t.priority), t.dueAt, t.allDay, t.remindMinutes, Repeat.of(t.repeat),
+            t.sortedSteps.map { StepDraft(it.text, it.assigneeId) },
         )
     }
 }
@@ -168,11 +196,17 @@ object TaskRepo {
     private val db get() = Supa.client
     private val full = Columns.raw("*, task_steps(*), task_comments(*)")
 
-    suspend fun all(): List<Task> =
-        db.from("tasks").select(full) {
+    /** true si la base ya tiene "varias personas" y "pasos con responsable" (SQL del 2026-12-05). */
+    @Volatile var peopleReady = false
+        private set
+
+    suspend fun all(): List<Task> {
+        peopleReady = runCatching { db.from("task_steps").select(Columns.raw("assignee_id")) { limit(1) } }.isSuccess
+        return db.from("tasks").select(full) {
             filter { exact("deleted_at", null) }
             order("position", Order.ASCENDING)
         }.decodeList()
+    }
 
     suspend fun sessions(): List<TaskSession> =
         db.from("task_sessions").select { order("start_at", Order.DESCENDING); limit(3000) }.decodeList()
@@ -182,7 +216,8 @@ object TaskRepo {
     suspend fun create(d: TaskDraft, me: Member, position: Double) {
         val t: Task = db.from("tasks").insert(
             NewTask(
-                d.title.trim(), d.notes.trim().ifBlank { null }, me.id, d.assigneeId, d.priority.key,
+                d.title.trim(), d.notes.trim().ifBlank { null }, me.id, d.assigneeId,
+                if (peopleReady) d.coAssignees else emptyList(), d.priority.key,
                 d.dueAt, d.allDay, d.remindMinutes, d.repeat.key, position,
             ),
         ) { select() }.decodeSingle()
@@ -194,6 +229,7 @@ object TaskRepo {
             set("title", d.title.trim())
             set("notes", d.notes.trim().ifBlank { null })
             set("assignee_id", d.assigneeId)
+            if (peopleReady) set("co_assignees", d.coAssignees)
             set("priority", d.priority.key)
             set("due_at", d.dueAt?.toString())
             set("all_day", d.allDay)
@@ -202,17 +238,24 @@ object TaskRepo {
         }) { filter { eq("id", t.id) } }
         // los pasos que siguen iguales conservan su tilde
         val old = t.sortedSteps
-        val keep = d.steps.map { s -> old.firstOrNull { it.text == s } }
-        old.filter { o -> keep.none { it?.id == o.id } }.forEach { db.from("task_steps").delete { filter { eq("id", it.id) } } }
+        val used = mutableSetOf<String>()
+        val keep = d.steps.map { s -> old.firstOrNull { it.text == s.text.trim() && it.id !in used }?.also { used += it.id } }
+        old.filter { o -> o.id !in used }.forEach { db.from("task_steps").delete { filter { eq("id", it.id) } } }
         d.steps.forEachIndexed { i, s ->
             val k = keep[i]
-            if (k == null) db.from("task_steps").insert(NewStep(t.id, s.trim(), false, i))
-            else if (k.position != i) db.from("task_steps").update({ set("position", i) }) { filter { eq("id", k.id) } }
+            if (k == null) db.from("task_steps").insert(newStep(t.id, s, i))
+            else if (k.position != i || (peopleReady && k.assigneeId != s.assigneeId)) db.from("task_steps").update({
+                set("position", i)
+                if (peopleReady) set("assignee_id", s.assigneeId)
+            }) { filter { eq("id", k.id) } }
         }
     }
 
-    private suspend fun insertSteps(taskId: String, steps: List<String>) {
-        val rows = steps.map { it.trim() }.filter { it.isNotEmpty() }.mapIndexed { i, s -> NewStep(taskId, s, false, i) }
+    private fun newStep(taskId: String, s: StepDraft, i: Int) =
+        NewStep(taskId, s.text.trim(), false, i, if (peopleReady) s.assigneeId else null)
+
+    private suspend fun insertSteps(taskId: String, steps: List<StepDraft>) {
+        val rows = steps.filter { it.text.isNotBlank() }.mapIndexed { i, s -> newStep(taskId, s, i) }
         if (rows.isNotEmpty()) db.from("task_steps").insert(rows)
     }
 
@@ -243,16 +286,19 @@ object TaskRepo {
      */
     suspend fun start(t: Task, me: Member, store: Store) {
         val now = Clock.System.now()
-        if (t.assigneeId == null) {
+        if (t.running && t.runner != null && t.runner != me.id) {
+            throw IllegalStateException("${store.nameOf(t.runner)} la está haciendo ahora.")
+        }
+        if (t.isFree) {
             val took: List<Task> = db.from("tasks").update({ set("assignee_id", me.id) }) {
                 filter { eq("id", t.id); exact("assignee_id", null) }
                 select()
             }.decodeList()
             if (took.isEmpty()) throw IllegalStateException("Otra persona ya tomó esta tarea.")
-        } else if (t.assigneeId != me.id) {
-            throw IllegalStateException("Esta tarea es de ${store.nameOf(t.assigneeId)}.")
+        } else if (!t.isFor(me.id)) {
+            throw IllegalStateException("Esta tarea es de ${t.people.joinToString(" y ") { store.nameOf(it) }}.")
         }
-        store.tasks.filter { it.running && it.assigneeId == me.id && it.id != t.id }.forEach { close(it, me, now, TaskStatus.PAUSED) }
+        store.tasks.filter { it.running && it.runner == me.id && it.id != t.id }.forEach { close(it, me, now, TaskStatus.PAUSED) }
         val open = Repo.openShifts().firstOrNull { it.memberId == me.id }
         val shift = open ?: Repo.start(me.id, holiday = false, at = now)
         db.from("task_sessions").insert(NewSession(t.id, me.id, shift.id, now))
@@ -261,6 +307,7 @@ object TaskRepo {
             set("started_at", now.toString())
             set("session_shift", shift.id)
             set("auto_shift", open == null)
+            if (peopleReady) set("running_by", me.id)
         }) { filter { eq("id", t.id) } }
     }
 
@@ -268,10 +315,8 @@ object TaskRepo {
     suspend fun pause(t: Task, me: Member, store: Store, newDue: Instant?, keepDue: Boolean, release: Boolean) {
         val now = Clock.System.now()
         close(t, me, now, TaskStatus.PAUSED)
-        if (!keepDue || release) db.from("tasks").update({
-            if (!keepDue) { set("due_at", newDue?.toString()); set("all_day", false) }
-            if (release) set<String?>("assignee_id", null)
-        }) { filter { eq("id", t.id) } }
+        if (!keepDue) db.from("tasks").update({ set("due_at", newDue?.toString()); set("all_day", false) }) { filter { eq("id", t.id) } }
+        if (release) release(t, me)
         stopAutoShift(t, me, store, now)
     }
 
@@ -288,14 +333,17 @@ object TaskRepo {
         db.from("tasks").update({
             set("done_at", now.toString())
             set("done_by", me.id)
-            if (t.assigneeId == null) set("assignee_id", me.id)
+            if (t.isFree) set("assignee_id", me.id)
         }) { filter { eq("id", t.id) } }
         if (!comment.isNullOrBlank()) comment(t.id, me, comment)
         nextRepeat(t, now)?.let { due ->
             val n: Task = db.from("tasks").insert(
-                NewTask(t.title, t.notes, t.createdBy ?: me.id, t.assigneeId, t.priority, due, t.allDay, t.remindMinutes, t.repeat, t.position),
+                NewTask(
+                    t.title, t.notes, t.createdBy ?: me.id, t.assigneeId, if (peopleReady) t.coAssignees else emptyList(),
+                    t.priority, due, t.allDay, t.remindMinutes, t.repeat, t.position,
+                ),
             ) { select() }.decodeSingle()
-            insertSteps(n.id, t.sortedSteps.map { it.text })
+            insertSteps(n.id, t.sortedSteps.map { StepDraft(it.text, it.assigneeId) })
         }
         if (t.running) stopAutoShift(t, me, store, now)
     }
@@ -308,9 +356,16 @@ object TaskRepo {
         }) { filter { eq("id", t.id) } }
     }
 
-    /** Suelta una tarea tuya para que la tome otro. */
-    suspend fun release(t: Task) {
-        db.from("tasks").update({ set<String?>("assignee_id", null) }) { filter { eq("id", t.id) } }
+    /**
+     * Te bajás de una tarea. Si eras la única persona, queda libre para que la tome otro;
+     * si era de varias, sigue siendo de los demás.
+     */
+    suspend fun release(t: Task, me: Member) {
+        val rest = t.people.filter { it != me.id }
+        db.from("tasks").update({
+            set("assignee_id", rest.firstOrNull())
+            if (peopleReady) set("co_assignees", rest.drop(1))
+        }) { filter { eq("id", t.id) } }
     }
 
     private suspend fun close(t: Task, me: Member, now: Instant, status: String) {
@@ -325,6 +380,7 @@ object TaskRepo {
             set<String?>("started_at", null)
             set<String?>("session_shift", null)
             set("auto_shift", false)
+            if (peopleReady) set<String?>("running_by", null)
         }) { filter { eq("id", t.id) } }
     }
 

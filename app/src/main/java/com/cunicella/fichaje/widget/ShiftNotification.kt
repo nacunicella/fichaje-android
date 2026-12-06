@@ -36,9 +36,12 @@ internal object ShiftNotification {
 
     fun update(context: Context, s: WidgetState) {
         val nm = NotificationManagerCompat.from(context)
+        runCatching { LongShiftAlarm.schedule(context, s) }
         if (!s.open || s.message != null) {
             last = null
             nm.cancel(ID)
+            // sin jornada abierta no hay tarea en curso (la base la pausa al cerrar)
+            if (!s.open && s.message == null) TaskNotification.cancel(context)
             return
         }
         last = s
