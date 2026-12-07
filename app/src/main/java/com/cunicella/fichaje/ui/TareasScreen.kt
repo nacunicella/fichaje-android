@@ -798,15 +798,12 @@ private fun TaskEditorSheet(task: Task?, store: Store, vm: DataViewModel, defaul
             Chip("Yo", me.id in d.people) { toggle(me.id) }
             store.active.filter { it.id != me.id }.forEach { m -> Chip(m.shortName, m.id in d.people) { toggle(m.id) } }
         }
-        Text(
-            when {
-                d.people.isEmpty() -> "Libre: la toma quien la empiece."
-                d.people.size == 1 && TaskRepo.peopleReady -> "Tocá más nombres para dársela a varios."
-                d.people.size == 1 -> ""
-                else -> "Es de ${d.people.size} personas: cualquiera de ellas la puede empezar."
-            },
-            color = sc.muted, fontSize = 12.5.sp,
-        )
+        when {
+            d.people.isEmpty() -> "Libre: la toma quien la empiece."
+            d.people.size == 1 && TaskRepo.peopleReady -> "Tocá más nombres para dársela a varios."
+            d.people.size == 1 -> null
+            else -> "Es de ${d.people.size} personas: cualquiera de ellas la puede empezar."
+        }?.let { Text(it, color = sc.muted, fontSize = 12.5.sp) }
 
         FieldLabel("Fecha (opcional)")
         ChipRow {
