@@ -78,7 +78,13 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
+        DeepLink.handle(intent)
         setContent { FichajeTheme { Root() } }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        DeepLink.handle(intent)
     }
 }
 
@@ -117,6 +123,9 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 @Composable
 private fun Main(onUpdateFound: (Updates.Available) -> Unit) {
     var tab by rememberSaveable { mutableStateOf(Tab.Hoy) }
+    // un link de tarea lleva directo a Tareas (ahí se abre la tarea)
+    val linked by DeepLink.task.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(linked) { if (linked != null) tab = Tab.Tareas }
     val hoy: HoyViewModel = viewModel()
     val data: DataViewModel = viewModel()
     val ui by hoy.ui.collectAsStateWithLifecycle()

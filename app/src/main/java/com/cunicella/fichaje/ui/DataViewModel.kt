@@ -94,6 +94,7 @@ class DataViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearToast() = _ui.update { it.copy(toast = null) }
+    fun toast(text: String) = _ui.update { it.copy(toast = text) }
 
     private val pageSize = 200L
 

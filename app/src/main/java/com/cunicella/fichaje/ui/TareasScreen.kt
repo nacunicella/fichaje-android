@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -140,6 +141,13 @@ fun TareasScreen(vm: DataViewModel) = WithStore(vm) { ui, store ->
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) } // "" = nueva
     var equipos by rememberSaveable { mutableStateOf(false) }
+    // vino de un link compartido: se abre esa tarea apenas está cargada
+    val linked by DeepLink.task.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(linked, store.tasks) {
+        val id = linked ?: return@LaunchedEffect
+        if (store.task(id) != null) { open = id; DeepLink.consume() }
+        else if (store.tasksReady) { DeepLink.consume(); vm.toast("Esa tarea no existe o está en la papelera.") }
+    }
 
     val pending = store.tasks.filter { !it.isDone }
     val shown = when (filter) {
@@ -924,7 +932,7 @@ internal fun taskShareText(t: Task, store: Store): String = buildString {
         }
     }
     appendLine()
-    append("Está en la app de Fichaje, pestaña Tareas.")
+    append("Abrila en la app: ${DeepLink.webUrl(t.id)}")
 }
 
 /** Abre WhatsApp con el texto; si no está, el menú de compartir de Android. */
