@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
@@ -602,6 +603,16 @@ private fun TaskSheet(t: Task, store: Store, vm: DataViewModel, onEdit: () -> Un
             else -> Text("Esta tarea es de ${peopleLabel(t.people, store)}.", color = sc.muted, fontSize = 13.sp)
         }
 
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        OutlinedButton(
+            onClick = { shareTask(ctx, t, store) },
+            modifier = Modifier.fillMaxWidth().height(46.dp), shape = RoundedCornerShape(12.dp),
+        ) {
+            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Compartir por WhatsApp", maxLines = 1)
+        }
+
         Comments(t, store, vm)
     }
 
@@ -891,6 +902,41 @@ internal fun stuckDays(t: Task, store: Store, now: Instant): Int? {
     val last = store.taskSessions.filter { it.taskId == t.id }.map { it.endAt ?: it.startAt }.maxOrNull() ?: t.createdAt ?: return null
     val days = (now - last).inWholeDays.toInt()
     return days.takeIf { it >= 3 }
+}
+
+/** Texto de la tarea para mandar por WhatsApp (con *negrita* y lista de pasos). */
+internal fun taskShareText(t: Task, store: Store): String = buildString {
+    appendLine("*${t.title}*")
+    t.notes?.takeIf { it.isNotBlank() }?.let { appendLine(it) }
+    appendLine()
+    appendLine("📅 " + if (t.dueAt == null) "Sin fecha" else dueLabel(t))
+    val who = if (t.isFree) "Libre (la toma quien la empiece)"
+    else t.people.joinToString(", ") { store.member(it)?.name ?: "—" }
+    appendLine("👤 $who")
+    if (t.priority == Priority.Alta.key) appendLine("❗ Prioridad alta")
+    appendLine("📌 ${TaskStatus.label(t.status)}")
+    if (t.steps.isNotEmpty()) {
+        appendLine()
+        appendLine("Pasos (${t.stepsDone}/${t.steps.size}):")
+        t.sortedSteps.forEach { s ->
+            val by = s.assigneeId?.let { " · ${store.member(it)?.shortName ?: "—"}" } ?: ""
+            appendLine((if (s.done) "✅ " else "⬜ ") + s.text + by)
+        }
+    }
+    appendLine()
+    append("Está en la app de Fichaje, pestaña Tareas.")
+}
+
+/** Abre WhatsApp con el texto; si no está, el menú de compartir de Android. */
+internal fun shareTask(ctx: android.content.Context, t: Task, store: Store) {
+    val text = taskShareText(t, store)
+    val base = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+        .putExtra(android.content.Intent.EXTRA_TEXT, text)
+    for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+        val ok = runCatching { ctx.startActivity(android.content.Intent(base).setPackage(pkg)) }.isSuccess
+        if (ok) return
+    }
+    runCatching { ctx.startActivity(android.content.Intent.createChooser(base, "Compartir tarea")) }
 }
 
 /** "Vos, Lihuel y Martín". */
