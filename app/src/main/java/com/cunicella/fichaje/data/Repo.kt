@@ -215,6 +215,7 @@ object Repo {
     data class Trash(
         val shifts: List<Shift>, val payments: List<Payment>, val members: List<Member>,
         val tasks: List<Task> = emptyList(), val equipment: List<Equipment> = emptyList(),
+        val deadlines: List<Deadline> = emptyList(),
     )
 
     suspend fun trash(): Trash = coroutineScope {
@@ -231,7 +232,12 @@ object Repo {
                 db.from("equipment").select { filter { filterNot("deleted_at", FilterOperator.IS, "null") }; order("deleted_at", Order.DESCENDING) }.decodeList<Equipment>()
             }.getOrDefault(emptyList())
         }
-        Trash(s.await(), p.await(), m.await(), t.await(), e.await())
+        val d = async {
+            runCatching {
+                db.from("deadlines").select { filter { filterNot("deleted_at", FilterOperator.IS, "null") }; order("deleted_at", Order.DESCENDING) }.decodeList<Deadline>()
+            }.getOrDefault(emptyList())
+        }
+        Trash(s.await(), p.await(), m.await(), t.await(), e.await(), d.await())
     }
 
     /** Borra de verdad lo que lleva más de 30 días en la papelera. Falla en silencio si la base todavía no tiene la función. */

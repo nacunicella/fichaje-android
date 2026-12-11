@@ -51,7 +51,7 @@ internal fun TrashSheet(store: Store, vm: DataViewModel, onDismiss: () -> Unit) 
         when {
             error != null -> Text(error!!, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
             t == null -> Text("Cargando…", color = sc.muted, fontSize = 13.sp)
-            t.shifts.isEmpty() && t.payments.isEmpty() && t.members.isEmpty() && t.tasks.isEmpty() && t.equipment.isEmpty() -> EmptyCard("La papelera está vacía.")
+            t.shifts.isEmpty() && t.payments.isEmpty() && t.members.isEmpty() && t.tasks.isEmpty() && t.equipment.isEmpty() && t.deadlines.isEmpty() -> EmptyCard("La papelera está vacía.")
             else -> {
                 if (t.shifts.isNotEmpty()) {
                     SectionTitle("Jornadas", t.shifts.size.toString())
@@ -90,6 +90,13 @@ internal fun TrashSheet(store: Store, vm: DataViewModel, onDismiss: () -> Unit) 
                     ListCard(t.equipment.size) { i ->
                         val q = t.equipment[i]
                         TrashRow(q.name, "Mantenimiento · ${expires(q.deletedAt)}", mono = false) { restore("equipment", q.id, "Máquina restaurada") }
+                    }
+                }
+                if (t.deadlines.isNotEmpty()) {
+                    SectionTitle("Vencimientos", t.deadlines.size.toString())
+                    ListCard(t.deadlines.size) { i ->
+                        val q = t.deadlines[i]
+                        TrashRow(q.name, "Vencía ${Dates.shortDay(q.dueDate)} · ${expires(q.deletedAt)}", mono = false) { restore("deadlines", q.id, "Vencimiento restaurado") }
                     }
                 }
                 if (t.members.isNotEmpty()) {

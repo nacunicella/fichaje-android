@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- notificación fija con la jornada en curso -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- reprogramar el aviso diario de vencimientos al prender el teléfono -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:allowBackup="false"
@@ -63,6 +65,14 @@
         <receiver
             android:name=".widget.LongShiftReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".widget.DeadlineReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"

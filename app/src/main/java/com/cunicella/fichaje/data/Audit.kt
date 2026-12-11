@@ -190,6 +190,30 @@ object Audit {
                     }
                 }
             }
+            "equipment", "deadlines" -> {
+                cat = AuditCat.Tareas
+                val what = if (r.table == "equipment") "la máquina" else "el vencimiento"
+                val nm = "“${n.str("name") ?: o.str("name") ?: ""}”"
+                text = when {
+                    r.action == "insert" -> "Agregó $what $nm" + (n.str("due_date")?.let { d -> runCatching { " · vence ${Dates.shortDay(kotlinx.datetime.LocalDate.parse(d))}" }.getOrDefault("") } ?: "")
+                    r.action == "delete" -> "Borró $what $nm"
+                    o.str("deleted_at") == null && n.str("deleted_at") != null -> "Mandó $what $nm a la papelera"
+                    o.str("deleted_at") != null && n.str("deleted_at") == null -> "Restauró $what $nm"
+                    o.str("last_done") != n.str("last_done") -> if (r.table == "equipment") "Anotó la revisión de $nm" else "Renovó $nm" +
+                        (n.str("due_date")?.takeIf { it != o.str("due_date") }?.let { " · próximo vencimiento $it" } ?: "")
+                    else -> {
+                        diff("Nombre", o.str("name"), n.str("name"))
+                        diff("Vence", o.str("due_date"), n.str("due_date"))
+                        diff("Próxima revisión", o.str("next_due"), n.str("next_due"))
+                        diff("Avisa", o.num("lead_days")?.let { "${it.toInt()} días antes" }, n.num("lead_days")?.let { "${it.toInt()} días antes" })
+                        diff("Renueva", o.num("renew_months")?.let { Renew.label(it.toInt()) }, n.num("renew_months")?.let { Renew.label(it.toInt()) })
+                        diff("Cada", o.num("every_days")?.let { Every.label(it.toInt()) }, n.num("every_days")?.let { Every.label(it.toInt()) })
+                        diff("Responsable", o.str("assignee_id")?.let { store.nameOf(it) } ?: "Libre", n.str("assignee_id")?.let { store.nameOf(it) } ?: "Libre")
+                        if (ch.isEmpty()) return null
+                        "Editó $what $nm"
+                    }
+                }
+            }
             else -> return null
         }
         return AuditItem(r.id, r.at, cat, text, ch, r.actorMember, r.memberId)
