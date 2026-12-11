@@ -141,6 +141,7 @@ fun TareasScreen(vm: DataViewModel) = WithStore(vm) { ui, store ->
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) } // "" = nueva
     var equipos by rememberSaveable { mutableStateOf(false) }
+    var vencimientos by rememberSaveable { mutableStateOf(false) }
     // vino de un link compartido: se abre esa tarea apenas está cargada
     val linked by DeepLink.task.collectAsState()
     androidx.compose.runtime.LaunchedEffect(linked, store.tasks) {
@@ -235,9 +236,11 @@ fun TareasScreen(vm: DataViewModel) = WithStore(vm) { ui, store ->
             }
         }
         if (store.tasksReady && me != null) EquipmentCard(store) { equipos = true }
+        if (store.tasksReady && me != null) DeadlinesCard(store) { vencimientos = true }
     }
 
     if (equipos) EquiposSheet(store, vm) { equipos = false }
+    if (vencimientos) VencimientosSheet(store, vm) { vencimientos = false }
 
     open?.let { id ->
         store.task(id)?.let { t -> TaskSheet(t, store, vm, onEdit = { open = null; editing = id }, onDismiss = { open = null }) }

@@ -63,6 +63,8 @@ data class Task(
     @SerialName("running_by") val runningBy: String? = null,
     /** Si es la revisión de una máquina. */
     @SerialName("equipment_id") val equipmentId: String? = null,
+    /** Si es la renovación de un vencimiento. */
+    @SerialName("deadline_id") val deadlineId: String? = null,
     val status: String = TaskStatus.TODO,
     val priority: String = "media",
     @SerialName("due_at") val dueAt: Instant? = null,

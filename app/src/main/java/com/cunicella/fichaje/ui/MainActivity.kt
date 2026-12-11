@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         DeepLink.handle(intent)
+        com.cunicella.fichaje.widget.DeadlineAlarm.schedule(this)
         setContent { FichajeTheme { Root() } }
     }
 
